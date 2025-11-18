@@ -17,11 +17,12 @@ function Notifications() {
     }
     try {
       setLoading(true)
-      const response = await axios.get(`http://localhost:4000/api/firestore/notifications/${id}`)
+      // Use Postgres-backed notifications endpoint (fallback to Firestore if available)
+      const response = await axios.get(`http://localhost:4000/api/notifications/${id}`)
       setNotifications(response.data.data || [])
       setError(null)
     } catch (err) {
-      setError('Failed to fetch notifications. Ensure backend + Firebase are running.')
+      setError('Failed to fetch notifications. Ensure backend is running.')
       setNotifications([])
     } finally {
       setLoading(false)
@@ -66,27 +67,39 @@ function Notifications() {
       )}
 
       <div className="notifications-grid">
-        {notifications.map((item) => (
-          <div key={item.id} className={`notification-card ${item.priority || 'normal'}`}>
-            <div className="notification-header">
-              <span className="type">{item.type || 'general'}</span>
-              <span className={`status ${item.isRead ? 'read' : 'unread'}`}>
-                {item.isRead ? 'Read' : 'Unread'}
-              </span>
+        {notifications.map((item) => {
+          // normalize created time: support Firestore-like {_seconds} or postgres ISO string
+          let createdAtStr = ''
+          if (item.createdAt && item.createdAt._seconds) {
+            createdAtStr = new Date(item.createdAt._seconds * 1000).toLocaleString()
+          } else if (item.created_at) {
+            createdAtStr = new Date(item.created_at).toLocaleString()
+          } else if (item.createdAt && typeof item.createdAt === 'string') {
+            createdAtStr = new Date(item.createdAt).toLocaleString()
+          }
+
+          return (
+            <div key={item.id} className={`notification-card ${item.priority || 'normal'}`}>
+              <div className="notification-header">
+                <span className="type">{item.type || 'general'}</span>
+                <span className={`status ${item.isRead ? 'read' : 'unread'}`}>
+                  {item.isRead ? 'Read' : 'Unread'}
+                </span>
+              </div>
+              <h3>{item.title}</h3>
+              <p>{item.message}</p>
+              {item.linkUrl && (
+                <a href={item.linkUrl} target="_blank" rel="noreferrer">
+                  View details →
+                </a>
+              )}
+              <div className="meta">
+                <span>Priority: {item.priority || (item.metadata && item.metadata.priority) || 'normal'}</span>
+                {createdAtStr && <span>{createdAtStr}</span>}
+              </div>
             </div>
-            <h3>{item.title}</h3>
-            <p>{item.message}</p>
-            {item.linkUrl && (
-              <a href={item.linkUrl} target="_blank" rel="noreferrer">
-                View details →
-              </a>
-            )}
-            <div className="meta">
-              <span>Priority: {item.priority || 'normal'}</span>
-              {item.createdAt && <span>{new Date(item.createdAt._seconds * 1000).toLocaleString()}</span>}
-            </div>
-          </div>
-        ))}
+          )
+        })}
       </div>
     </div>
   )

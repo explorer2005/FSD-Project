@@ -223,6 +223,160 @@ if (firebaseInitialized) {
 }
 
 // =====================================================
+// Postgres-based Notifications API (fallback when Firestore not configured)
+// =====================================================
+// Get notifications for a user from Postgres notifications table
+app.get('/api/notifications/:userId', async (req, res) => {
+  try {
+    const userId = req.params.userId
+    const result = await pool.query(
+      'SELECT notification_id, user_id, type, title, message, is_read, link_url, metadata, created_at FROM notifications WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50',
+      [userId]
+    )
+
+    // Normalize rows to a shape similar to Firestore-backed responses
+    const notifications = result.rows.map(r => ({
+      id: r.notification_id,
+      userId: r.user_id,
+      type: r.type,
+      title: r.title,
+      message: r.message,
+      isRead: r.is_read,
+      linkUrl: r.link_url,
+      metadata: r.metadata,
+      // Provide createdAt in Firestore-like shape for frontend compatibility
+      createdAt: { _seconds: Math.floor(new Date(r.created_at).getTime() / 1000) }
+    }))
+
+    res.json({ success: true, count: notifications.length, data: notifications })
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message })
+  }
+})
+
+// Create a notification in Postgres
+app.post('/api/notifications', async (req, res) => {
+  try {
+    const { userId, type = 'general', title, message, linkUrl = null, metadata = {} } = req.body
+    const result = await pool.query(
+      'INSERT INTO notifications(user_id, type, title, message, is_read, link_url, metadata) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING notification_id, user_id, type, title, message, is_read, link_url, metadata, created_at',
+      [userId, type, title, message, false, linkUrl, metadata]
+    )
+    const r = result.rows[0]
+    res.status(201).json({ success: true, data: { id: r.notification_id, createdAt: { _seconds: Math.floor(new Date(r.created_at).getTime() / 1000) } } })
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message })
+  }
+})
+
+// =====================================================
+// Backend endpoints: Product creation (manufacturer) and Order creation (checkout)
+// =====================================================
+
+// Manufacturer: Create a new product
+app.post('/api/products', async (req, res) => {
+  try {
+    const { sku, name, description, category_id, price, cost_price = null, stock_quantity = 0, min_stock_level = 10, max_stock_level = null, created_by = null } = req.body
+    const result = await pool.query(
+      `INSERT INTO products(sku, name, description, category_id, price, cost_price, stock_quantity, min_stock_level, max_stock_level, created_by)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+      [sku, name, description, category_id, price, cost_price, stock_quantity, min_stock_level, max_stock_level, created_by]
+    )
+    res.status(201).json({ success: true, data: result.rows[0] })
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message })
+  }
+})
+
+// Customer: Create an order (checkout)
+app.post('/api/orders', async (req, res) => {
+  const client = await pool.connect()
+  try {
+    const { user_id = null, items = [], shipping_address = '', billing_address = '', payment_method = 'card' } = req.body
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ success: false, error: 'Order must contain at least one item' })
+    }
+
+    await client.query('BEGIN')
+
+    // Calculate subtotal
+    let subtotal = 0
+    for (const it of items) {
+      subtotal += parseFloat(it.unit_price) * parseInt(it.quantity)
+    }
+
+    const tax_amount = 0
+    const shipping_cost = 0
+    const discount_amount = 0
+    const total_amount = subtotal + tax_amount + shipping_cost - discount_amount
+
+    const orderRes = await client.query(
+      `INSERT INTO orders(user_id, order_number, subtotal, tax_amount, shipping_cost, discount_amount, total_amount, payment_method, payment_status, shipping_address, billing_address)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+      [user_id, `ORD-${Date.now()}`, subtotal, tax_amount, shipping_cost, discount_amount, total_amount, payment_method, 'paid', shipping_address, billing_address]
+    )
+
+    const order = orderRes.rows[0]
+
+    // Process each item: insert order_items, update product stock, insert inventory_transactions
+    for (const it of items) {
+      const { product_id, quantity, unit_price } = it
+      // get current stock
+      const prodRes = await client.query('SELECT stock_quantity FROM products WHERE product_id = $1 FOR UPDATE', [product_id])
+      if (prodRes.rows.length === 0) {
+        throw new Error(`Product not found: ${product_id}`)
+      }
+      const prevQty = prodRes.rows[0].stock_quantity
+      if (prevQty < quantity) {
+        throw new Error(`Insufficient stock for product ${product_id}`)
+      }
+
+      const newQty = prevQty - quantity
+      await client.query('UPDATE products SET stock_quantity = $1 WHERE product_id = $2', [newQty, product_id])
+
+      const lineTotal = parseFloat(unit_price) * parseInt(quantity)
+      await client.query(
+        `INSERT INTO order_items(order_id, product_id, quantity, unit_price, discount_percent, line_total)
+         VALUES($1,$2,$3,$4,$5,$6)`,
+        [order.order_id, product_id, quantity, unit_price, 0, lineTotal]
+      )
+
+      await client.query(
+        `INSERT INTO inventory_transactions(product_id, transaction_type, quantity_change, previous_quantity, new_quantity, unit_cost, reference_id, reference_type)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [product_id, 'sale', -Math.abs(quantity), prevQty, newQty, unit_price, order.order_id, 'order']
+      )
+    }
+
+    // Optionally: run cursor proc to update inventory_summary if exists
+    try {
+      await client.query('SELECT test_cursor_proc()')
+    } catch (e) {
+      // ignore if procedure not present
+    }
+
+    await client.query('COMMIT')
+
+    // Create a notification for the user (order placed)
+    try {
+      await pool.query(
+        'INSERT INTO notifications(user_id, type, title, message, is_read, link_url, metadata) VALUES($1,$2,$3,$4,$5,$6,$7)',
+        [user_id, 'order', 'Order Placed', `Your order ${order.order_number} was placed.`, false, null, { orderId: order.order_id }]
+      )
+    } catch (e) {
+      console.warn('Failed to create order notification:', e.message)
+    }
+
+    res.status(201).json({ success: true, data: order })
+  } catch (error) {
+    await client.query('ROLLBACK')
+    res.status(500).json({ success: false, error: error.message })
+  } finally {
+    client.release()
+  }
+})
+
+// =====================================================
 // Root Endpoint
 // =====================================================
 app.get('/', (req, res) => {

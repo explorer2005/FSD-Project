@@ -2,14 +2,15 @@ import { useState, useEffect } from 'react'
 import './Products.css'
 import axios from 'axios'
 
-function Products() {
+function Products({ addToCart, role = 'customer', refreshSignal }) {
   const [products, setProducts] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
 
   useEffect(() => {
     fetchProducts()
-  }, [])
+    // also refetch when parent signals (e.g., after product creation)
+  }, [refreshSignal])
 
   const fetchProducts = async () => {
     try {
@@ -91,6 +92,20 @@ function Products() {
                   </div>
                 )}
               </div>
+              {role === 'customer' && addToCart && (
+                <div className="product-actions">
+                  <input type="number" min="1" defaultValue={1} id={`qty-${product.product_id}`} className="qty-input" />
+                  <button
+                    className="add-cart-btn"
+                    onClick={() => {
+                      const q = parseInt(document.getElementById(`qty-${product.product_id}`).value || '1')
+                      addToCart({ product_id: product.product_id, name: product.name, unit_price: product.price }, q)
+                    }}
+                  >
+                    ➕ Add to Cart
+                  </button>
+                </div>
+              )}
             </div>
           )
         })}

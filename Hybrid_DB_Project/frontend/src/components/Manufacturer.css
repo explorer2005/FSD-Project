@@ -1,0 +1,8 @@
+.manufacturer { padding: 20px; }
+.manufacturer-form { display: grid; gap: 10px; max-width: 600px; }
+.manufacturer-form label { font-weight: 600; }
+.manufacturer-form input, .manufacturer-form textarea { padding: 8px; border-radius: 6px; border: 1px solid #ddd; }
+.form-actions { margin-top: 10px; }
+.form-actions button { padding: 10px 16px; background: #667eea; color: white; border: none; border-radius: 8px; cursor: pointer; }
+.error { color: #d9534f; margin-top: 8px; }
+.success { color: #28a745; margin-top: 8px; }

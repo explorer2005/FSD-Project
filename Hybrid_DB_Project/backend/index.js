@@ -28,9 +28,48 @@ const pool = new Pool({
   port: process.env.DB_PORT || 5432,
 });
 
+// SSE clients map: userId => array of res objects
+const sseClients = new Map()
+
+// Set up a dedicated listener client to receive Postgres NOTIFY events
+;(async () => {
+  try {
+    const listenerClient = await pool.connect()
+    await listenerClient.query('LISTEN notifications_channel')
+    listenerClient.on('notification', (msg) => {
+      try {
+        const payload = JSON.parse(msg.payload)
+        const data = JSON.stringify(payload)
+        // dispatch to both canonical userId and optional short id
+        const targets = new Set()
+        if (payload.userId) targets.add(payload.userId)
+        if (payload.userShortId) targets.add(payload.userShortId)
+        targets.forEach(key => {
+          const clients = sseClients.get(key) || []
+          clients.forEach(res => res.write(`data: ${data}\n\n`))
+        })
+      } catch (e) {
+        console.warn('Failed to dispatch notification payload', e.message)
+      }
+    })
+    console.log('✓ Postgres LISTEN/NOTIFY listener registered')
+  } catch (e) {
+    console.warn('⚠ Failed to start Postgres listener for notifications_channel', e.message)
+  }
+})()
+
 // Test PostgreSQL connection
 pool.on('connect', () => {
   console.log('✓ PostgreSQL connected');
+  // ensure notifications table has user_short_id for simpler client ids
+  (async () => {
+    try {
+      await pool.query("ALTER TABLE notifications ADD COLUMN IF NOT EXISTS user_short_id VARCHAR(64);")
+      console.log('✓ Ensured notifications.user_short_id column exists')
+    } catch (e) {
+      console.warn('⚠ Failed to ensure user_short_id column:', e.message)
+    }
+  })()
 });
 
 pool.on('error', (err) => {
@@ -229,8 +268,12 @@ if (firebaseInitialized) {
 app.get('/api/notifications/:userId', async (req, res) => {
   try {
     const userId = req.params.userId
+    // Handle both UUID and short string IDs by trying UUID cast first
     const result = await pool.query(
-      'SELECT notification_id, user_id, type, title, message, is_read, link_url, metadata, created_at FROM notifications WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50',
+      `SELECT notification_id, user_id, user_short_id, type, title, message, is_read, link_url, metadata, created_at 
+       FROM notifications 
+       WHERE (user_id::text = $1 OR user_short_id = $1) 
+       ORDER BY created_at DESC LIMIT 50`,
       [userId]
     )
 
@@ -238,6 +281,7 @@ app.get('/api/notifications/:userId', async (req, res) => {
     const notifications = result.rows.map(r => ({
       id: r.notification_id,
       userId: r.user_id,
+      userShortId: r.user_short_id,
       type: r.type,
       title: r.title,
       message: r.message,
@@ -257,12 +301,40 @@ app.get('/api/notifications/:userId', async (req, res) => {
 // Create a notification in Postgres
 app.post('/api/notifications', async (req, res) => {
   try {
-    const { userId, type = 'general', title, message, linkUrl = null, metadata = {} } = req.body
+    const { userId, userShortId = null, type = 'general', title, message, linkUrl = null, metadata = {} } = req.body
     const result = await pool.query(
-      'INSERT INTO notifications(user_id, type, title, message, is_read, link_url, metadata) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING notification_id, user_id, type, title, message, is_read, link_url, metadata, created_at',
-      [userId, type, title, message, false, linkUrl, metadata]
+      'INSERT INTO notifications(user_id, user_short_id, type, title, message, is_read, link_url, metadata) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING notification_id, user_id, user_short_id, type, title, message, is_read, link_url, metadata, created_at',
+      [userId, userShortId, type, title, message, false, linkUrl, metadata]
     )
     const r = result.rows[0]
+    // Emit Postgres notify for realtime listeners
+    try {
+      const payload = JSON.stringify({ id: r.notification_id, userId: r.user_id, userShortId: r.user_short_id, type: r.type, title: r.title, message: r.message, linkUrl: r.link_url, metadata: r.metadata, createdAt: { _seconds: Math.floor(new Date(r.created_at).getTime() / 1000) } })
+      await pool.query("NOTIFY notifications_channel, $1", [payload])
+    } catch (e) {
+      console.warn('Failed to NOTIFY notifications_channel:', e.message)
+    }
+
+    // Also write to Firestore if available
+    if (firebaseInitialized) {
+      try {
+        const db = admin.firestore()
+        await db.collection('notifications').add({
+          userId: r.user_id,
+          userShortId: r.user_short_id || null,
+          type: r.type,
+          title: r.title,
+          message: r.message,
+          isRead: r.is_read || false,
+          linkUrl: r.link_url,
+          metadata: r.metadata || {},
+          createdAt: admin.firestore.FieldValue.serverTimestamp()
+        })
+      } catch (e) {
+        console.warn('Failed to write notification to Firestore:', e.message)
+      }
+    }
+
     res.status(201).json({ success: true, data: { id: r.notification_id, createdAt: { _seconds: Math.floor(new Date(r.created_at).getTime() / 1000) } } })
   } catch (error) {
     res.status(500).json({ success: false, error: error.message })
@@ -292,7 +364,7 @@ app.post('/api/products', async (req, res) => {
 app.post('/api/orders', async (req, res) => {
   const client = await pool.connect()
   try {
-    const { user_id = null, items = [], shipping_address = '', billing_address = '', payment_method = 'card' } = req.body
+    const { user_id = null, user_short_id = null, items = [], shipping_address = '', billing_address = '', payment_method = 'card' } = req.body
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ success: false, error: 'Order must contain at least one item' })
     }
@@ -357,12 +429,41 @@ app.post('/api/orders', async (req, res) => {
 
     await client.query('COMMIT')
 
-    // Create a notification for the user (order placed)
+    // Create a notification for the user (order placed) with a link to order details
     try {
-      await pool.query(
-        'INSERT INTO notifications(user_id, type, title, message, is_read, link_url, metadata) VALUES($1,$2,$3,$4,$5,$6,$7)',
-        [user_id, 'order', 'Order Placed', `Your order ${order.order_number} was placed.`, false, null, { orderId: order.order_id }]
+      const link = `/orders/${order.order_id}`
+      const resN = await pool.query(
+        'INSERT INTO notifications(user_id, user_short_id, type, title, message, is_read, link_url, metadata) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING notification_id, user_short_id, created_at',
+        [user_id, user_short_id, 'order', 'Order Placed', `Your order ${order.order_number} was placed.`, false, link, { orderId: order.order_id }]
       )
+      // Emit NOTIFY for listeners
+      try {
+        const inserted = resN.rows[0]
+        const payload = JSON.stringify({ id: inserted.notification_id, userId: user_id, userShortId: inserted.user_short_id || user_short_id, type: 'order', title: 'Order Placed', message: `Your order ${order.order_number} was placed.`, linkUrl: link, metadata: { orderId: order.order_id }, createdAt: { _seconds: Math.floor(new Date(inserted.created_at).getTime() / 1000) } })
+        await pool.query("NOTIFY notifications_channel, $1", [payload])
+      } catch (e) {
+        console.warn('Failed to NOTIFY after order notification insert:', e.message)
+      }
+
+      // Also write to Firestore if initialized (keeps Firestore in sync)
+      if (firebaseInitialized) {
+        try {
+          const db = admin.firestore()
+          await db.collection('notifications').add({
+            userId: user_id,
+            userShortId: user_short_id,
+            type: 'order',
+            title: 'Order Placed',
+            message: `Your order ${order.order_number} was placed.`,
+            isRead: false,
+            linkUrl: link,
+            metadata: { orderId: order.order_id },
+            createdAt: admin.firestore.FieldValue.serverTimestamp()
+          })
+        } catch (e) {
+          console.warn('Failed to write notification to Firestore:', e.message)
+        }
+      }
     } catch (e) {
       console.warn('Failed to create order notification:', e.message)
     }
@@ -377,6 +478,63 @@ app.post('/api/orders', async (req, res) => {
 })
 
 // =====================================================
+// =====================================================
+// Additional Endpoints: get order details and update product stock
+// =====================================================
+
+// Get order by ID with items
+app.get('/api/orders/:id', async (req, res) => {
+  try {
+    const orderId = req.params.id
+    const orderRes = await pool.query('SELECT * FROM orders WHERE order_id = $1', [orderId])
+    if (orderRes.rows.length === 0) return res.status(404).json({ success: false, error: 'Order not found' })
+    const order = orderRes.rows[0]
+    const itemsRes = await pool.query('SELECT oi.*, p.name FROM order_items oi JOIN products p ON oi.product_id = p.product_id WHERE oi.order_id = $1', [orderId])
+    order.items = itemsRes.rows
+    res.json({ success: true, data: order })
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message })
+  }
+})
+
+// Update product stock (manufacturer adds more quantity)
+// Accepts { product_id } or { sku }, and quantityChange (positive to add)
+app.post('/api/products/stock', async (req, res) => {
+  const client = await pool.connect()
+  try {
+    const { product_id = null, sku = null, quantityChange = 0, created_by = null } = req.body
+    if (!product_id && !sku) return res.status(400).json({ success: false, error: 'product_id or sku required' })
+    await client.query('BEGIN')
+
+    let prodRes
+    if (product_id) {
+      prodRes = await client.query('SELECT product_id, stock_quantity FROM products WHERE product_id = $1 FOR UPDATE', [product_id])
+    } else {
+      prodRes = await client.query('SELECT product_id, stock_quantity FROM products WHERE sku = $1 FOR UPDATE', [sku])
+    }
+    if (prodRes.rows.length === 0) throw new Error('Product not found')
+    const prod = prodRes.rows[0]
+    const prevQty = prod.stock_quantity || 0
+    const newQty = prevQty + parseInt(quantityChange)
+    await client.query('UPDATE products SET stock_quantity = $1 WHERE product_id = $2', [newQty, prod.product_id])
+
+    await client.query(
+      `INSERT INTO inventory_transactions(product_id, transaction_type, quantity_change, previous_quantity, new_quantity, unit_cost, reference_type, created_by)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [prod.product_id, 'adjustment', Math.abs(quantityChange), prevQty, newQty, null, 'manufacturer_stock_add', created_by]
+    )
+
+    await client.query('COMMIT')
+    const updated = await pool.query('SELECT * FROM products WHERE product_id = $1', [prod.product_id])
+    res.json({ success: true, data: updated.rows[0] })
+  } catch (error) {
+    await client.query('ROLLBACK')
+    res.status(500).json({ success: false, error: error.message })
+  } finally {
+    client.release()
+  }
+})
+
 // Root Endpoint
 // =====================================================
 app.get('/', (req, res) => {
@@ -413,4 +571,38 @@ process.on('SIGTERM', () => {
     process.exit(0);
   });
 });
+
+// =====================================================
+// SSE endpoint for realtime notifications
+// Clients connect with ?userId=<uuid>
+// =====================================================
+app.get('/events', (req, res) => {
+  const userKey = req.query.userId || req.query.userShortId
+  if (!userKey) {
+    res.status(400).send('userId or userShortId query parameter required')
+    return
+  }
+
+  // set SSE headers
+  res.setHeader('Content-Type', 'text/event-stream')
+  res.setHeader('Cache-Control', 'no-cache')
+  res.setHeader('Connection', 'keep-alive')
+  res.flushHeaders()
+
+  // send a comment to keep connection alive
+  res.write(': connected\n\n')
+
+  const clients = sseClients.get(userKey) || []
+  clients.push(res)
+  sseClients.set(userKey, clients)
+
+  // also allow subscribing by both canonical and short key names
+
+  req.on('close', () => {
+    const cs = sseClients.get(userKey) || []
+    const idx = cs.indexOf(res)
+    if (idx !== -1) cs.splice(idx, 1)
+    sseClients.set(userKey, cs)
+  })
+})
 

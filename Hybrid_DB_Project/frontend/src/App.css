@@ -9,61 +9,65 @@
   padding: 20px;
 }
 
+/* Tabs layout and controls */
 .tabs {
   display: flex;
-  gap: 10px;
-  margin-bottom: 30px;
-  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 22px;
+}
+
+.left-tabs {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.right-tabs {
+  display: flex;
+  gap: 8px;
+  align-items: center;
 }
 
 .tabs button {
-  padding: 12px 24px;
+  padding: 8px 14px;
+  background: rgba(255,255,255,0.06);
+  color: #e6eefc;
   border: none;
-  background: rgba(255, 255, 255, 0.2);
-  color: white;
-  border-radius: 8px;
+  border-radius: 10px;
   cursor: pointer;
-  font-size: 16px;
-  font-weight: 500;
-  transition: all 0.3s ease;
-  backdrop-filter: blur(10px);
+  font-size: 14px;
+  font-weight: 600;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+  min-height: initial;
+  box-shadow: none;
 }
 
-.tabs button:hover {
-  background: rgba(255, 255, 255, 0.3);
-  transform: translateY(-2px);
-}
+.tabs button:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(11,22,40,0.06) }
 
 .tabs button.active {
   background: white;
-  color: #667eea;
-  box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2);
+  color: #0f172a;
+  box-shadow: 0 8px 30px rgba(11,22,40,0.08);
 }
 
+.right-tabs select { padding:6px 8px; border-radius:8px; border:1px solid rgba(255,255,255,0.08); background:transparent; color:#e6eefc }
+.right-tabs button { padding:6px 10px }
+
+/* Content card */
 .content {
-  background: white;
+  background: linear-gradient(180deg,#ffffff,#fbfdff);
   border-radius: 16px;
-  padding: 30px;
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.1);
-  min-height: 500px;
+  padding: 28px;
+  box-shadow: 0 18px 60px rgba(11, 22, 40, 0.12);
+  color: #0f172a;
 }
 
 @media (max-width: 768px) {
-  .container {
-    padding: 10px;
-  }
-  
-  .content {
-    padding: 20px;
-  }
-  
-  .tabs {
-    gap: 5px;
-  }
-  
-  .tabs button {
-    padding: 10px 16px;
-    font-size: 14px;
-  }
+  .container { padding: 10px }
+  .content { padding: 20px }
+  .tabs { gap: 6px; flex-wrap: wrap }
+  .tabs button { padding: 8px 10px; font-size: 13px }
 }
 

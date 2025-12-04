@@ -7,12 +7,14 @@ import Inventory from './components/Inventory'
 import HealthStatus from './components/HealthStatus'
 import Notifications from './components/Notifications'
 import Manufacturer from './components/Manufacturer'
+import OrderDetails from './components/OrderDetails'
 
 function App() {
   const [activeTab, setActiveTab] = useState('dashboard')
   const [healthStatus, setHealthStatus] = useState(null)
   const [role, setRole] = useState('customer')
   const [cart, setCart] = useState([])
+  const [userShortId, setUserShortId] = useState('user1')
   const [productsRefreshSignal, setProductsRefreshSignal] = useState(0)
 
   useEffect(() => {
@@ -45,7 +47,7 @@ function App() {
     if (cart.length === 0) return { success: false, error: 'Cart is empty' }
     try {
       const items = cart.map(p => ({ product_id: p.product_id, quantity: p.quantity, unit_price: p.unit_price || p.price }))
-      const payload = { user_id: userId, items }
+      const payload = { user_id: userId, user_short_id: userShortId, items }
       const res = await fetch('http://localhost:4000/api/orders', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
       })
@@ -64,6 +66,13 @@ function App() {
   const handleProductCreated = () => {
     // trigger products refetch in Products component
     setProductsRefreshSignal(s => s + 1)
+  }
+
+  const [selectedOrderId, setSelectedOrderId] = useState(null)
+  const openOrder = (orderId) => {
+    if (!orderId) return
+    setSelectedOrderId(orderId)
+    setActiveTab('order')
   }
 
   return (
@@ -109,7 +118,10 @@ function App() {
               <option value="customer">Customer</option>
               <option value="manufacturer">Manufacturer</option>
             </select>
-            <button className={activeTab === 'cart' ? 'active' : ''} onClick={() => setActiveTab('cart')}>Cart ({cart.length})</button>
+            <div style={{display: 'flex', alignItems: 'center', gap: '8px'}}>
+              <input style={{padding: '6px 8px', borderRadius: 6, border: '1px solid rgba(0,0,0,0.1)'}} value={userShortId} onChange={(e) => setUserShortId(e.target.value)} title="Short user id used for notifications" />
+              <button className={activeTab === 'cart' ? 'active' : ''} onClick={() => setActiveTab('cart')}>Cart ({cart.length})</button>
+            </div>
           </div>
         </nav>
 
@@ -118,8 +130,9 @@ function App() {
           {activeTab === 'products' && <Products addToCart={addToCart} role={role} refreshSignal={productsRefreshSignal} />}
           {activeTab === 'inventory' && <Inventory />}
           {activeTab === 'health' && <HealthStatus healthStatus={healthStatus} />}
-          {activeTab === 'notifications' && <Notifications />}
+          {activeTab === 'notifications' && <Notifications onOpenLink={openOrder} />}
           {role === 'manufacturer' && activeTab === 'products' && <Manufacturer onCreated={handleProductCreated} />}
+          {activeTab === 'order' && <OrderDetails orderId={selectedOrderId} />}
 
           {activeTab === 'cart' && (
             <div className="cart-view">

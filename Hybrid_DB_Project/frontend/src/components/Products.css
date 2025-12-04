@@ -17,16 +17,15 @@
 }
 
 .product-card {
-  background: #f8f9fa;
-  border: 1px solid #e9ecef;
-  border-radius: 12px;
+  background: linear-gradient(180deg,#ffffff,#fbfdff);
+  border-radius: 14px;
   padding: 20px;
-  transition: transform 0.3s ease, box-shadow 0.3s ease;
+  transition: transform 0.25s ease, box-shadow 0.25s ease;
 }
 
 .product-card:hover {
-  transform: translateY(-5px);
-  box-shadow: 0 8px 25px rgba(0, 0, 0, 0.1);
+  transform: translateY(-6px);
+  box-shadow: 0 14px 40px rgba(6, 8, 32, 0.08);
 }
 
 .product-header {
@@ -52,18 +51,18 @@
 }
 
 .stock-badge.in-stock {
-  background: #d4edda;
-  color: #155724;
+  background: #ecfdf5;
+  color: #065f46;
 }
 
 .stock-badge.low-stock {
-  background: #fff3cd;
-  color: #856404;
+  background: #fff7ed;
+  color: #92400e;
 }
 
 .stock-badge.out-of-stock {
-  background: #f8d7da;
-  color: #721c24;
+  background: #fff1f2;
+  color: #9f1239;
 }
 
 .product-sku {
@@ -78,6 +77,11 @@
   margin-bottom: 15px;
   line-height: 1.5;
 }
+
+.product-actions, .manufacturer-actions { display:flex; gap:8px; align-items:center; margin-top:12px }
+.qty-input { width:80px; padding:8px; border-radius:8px; border:1px solid #e6edf6 }
+.add-cart-btn, .add-stock-btn { padding:8px 12px; background:#2563eb; color:white; border:none; border-radius:8px; cursor:pointer }
+.add-stock-btn { background:#10b981 }
 
 .product-details {
   display: flex;

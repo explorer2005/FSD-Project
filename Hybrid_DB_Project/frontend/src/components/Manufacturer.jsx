@@ -60,6 +60,28 @@ function Manufacturer({ onCreated }) {
         {error && <div className="error">{error}</div>}
         {success && <div className="success">{success}</div>}
       </form>
+      <hr />
+      <h3>Update Existing Product Stock</h3>
+      <form className="manufacturer-form" onSubmit={async (e) => {
+        e.preventDefault()
+        setLoading(true); setError(null); setSuccess(null)
+        try {
+          const payload = { sku: form.sku || null, product_id: null, quantityChange: parseInt(form.stock_quantity || 0) }
+          const res = await axios.post('http://localhost:4000/api/products/stock', payload)
+          setSuccess('Stock updated successfully')
+          if (onCreated) onCreated()
+        } catch (err) {
+          setError(err.response?.data?.error || err.message)
+        } finally { setLoading(false) }
+      }}>
+        <label>Existing SKU</label>
+        <input name="sku" value={form.sku} onChange={handleChange} placeholder="Enter existing SKU" />
+        <label>Quantity To Add</label>
+        <input name="stock_quantity" type="number" value={form.stock_quantity} onChange={handleChange} />
+        <div className="form-actions">
+          <button type="submit" disabled={loading}>{loading ? 'Updating...' : 'Add Stock'}</button>
+        </div>
+      </form>
     </div>
   )
 }

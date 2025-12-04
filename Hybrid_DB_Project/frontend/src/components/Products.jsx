@@ -106,6 +106,21 @@ function Products({ addToCart, role = 'customer', refreshSignal }) {
                   </button>
                 </div>
               )}
+              {role === 'manufacturer' && (
+                <div className="manufacturer-actions">
+                  <input type="number" min="1" defaultValue={1} id={`addqty-${product.product_id}`} className="qty-input" />
+                  <button className="add-stock-btn" onClick={async () => {
+                    const q = parseInt(document.getElementById(`addqty-${product.product_id}`).value || '1')
+                    try {
+                      await axios.post('http://localhost:4000/api/products/stock', { product_id: product.product_id, quantityChange: q })
+                      alert('Stock added')
+                      fetchProducts()
+                    } catch (err) {
+                      alert('Failed to add stock: ' + (err.response?.data?.error || err.message))
+                    }
+                  }}>➕ Add Stock</button>
+                </div>
+              )}
             </div>
           )
         })}

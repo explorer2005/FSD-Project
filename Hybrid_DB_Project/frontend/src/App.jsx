@@ -8,6 +8,7 @@ import HealthStatus from './components/HealthStatus'
 import Notifications from './components/Notifications'
 import Manufacturer from './components/Manufacturer'
 import OrderDetails from './components/OrderDetails'
+import NotificationSettings from './components/NotificationSettings'
 
 function App() {
   const [activeTab, setActiveTab] = useState('dashboard')
@@ -111,6 +112,12 @@ function App() {
             >
               Notifications
             </button>
+            <button
+              className={activeTab === 'settings' ? 'active' : ''}
+              onClick={() => setActiveTab('settings')}
+            >
+              Settings
+            </button>
           </div>
 
           <div className="right-tabs">
@@ -131,6 +138,7 @@ function App() {
           {activeTab === 'inventory' && <Inventory />}
           {activeTab === 'health' && <HealthStatus healthStatus={healthStatus} />}
           {activeTab === 'notifications' && <Notifications onOpenLink={openOrder} />}
+          {activeTab === 'settings' && <NotificationSettings userId={userShortId} />}
           {role === 'manufacturer' && activeTab === 'products' && <Manufacturer onCreated={handleProductCreated} />}
           {activeTab === 'order' && <OrderDetails orderId={selectedOrderId} />}
 

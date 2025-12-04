@@ -12,6 +12,12 @@ const path = require('path');
 const fs = require('fs');
 require('dotenv').config();
 
+// Import notification service
+const { 
+  initializeNotificationServices, 
+  sendMultiChannelNotification 
+} = require('./notificationService');
+
 const app = express();
 const PORT = process.env.PORT || 4000;
 
@@ -97,6 +103,9 @@ if (fs.existsSync(serviceAccountPath)) {
   console.log('⚠ Firebase Admin: Service account JSON not found at', serviceAccountPath);
   console.log('   Provide FIREBASE_SERVICE_ACCOUNT_PATH env var or place the file in scripts/');
 }
+
+// Initialize notification services (Email & SMS)
+const notificationServicesStatus = initializeNotificationServices();
 
 // =====================================================
 // Health Check Endpoint
@@ -307,6 +316,7 @@ app.post('/api/notifications', async (req, res) => {
       [userId, userShortId, type, title, message, false, linkUrl, metadata]
     )
     const r = result.rows[0]
+    
     // Emit Postgres notify for realtime listeners
     try {
       const payload = JSON.stringify({ id: r.notification_id, userId: r.user_id, userShortId: r.user_short_id, type: r.type, title: r.title, message: r.message, linkUrl: r.link_url, metadata: r.metadata, createdAt: { _seconds: Math.floor(new Date(r.created_at).getTime() / 1000) } })
@@ -333,6 +343,31 @@ app.post('/api/notifications', async (req, res) => {
       } catch (e) {
         console.warn('Failed to write notification to Firestore:', e.message)
       }
+    }
+
+    // Send Email & SMS if user preferences are set
+    try {
+      if (firebaseInitialized) {
+        const db = admin.firestore()
+        const userKey = r.user_short_id || r.user_id
+        if (userKey) {
+          const prefsDoc = await db.collection('user_preferences').doc(userKey).get()
+          if (prefsDoc.exists) {
+            const prefs = prefsDoc.data()
+            console.log(`📧 Sending multi-channel notification for user: ${userKey}`)
+            const deliveryResults = await sendMultiChannelNotification(prefs, {
+              title: r.title,
+              message: r.message,
+              type: r.type,
+              linkUrl: r.link_url,
+              metadata: r.metadata
+            })
+            console.log('📊 Delivery results:', deliveryResults)
+          }
+        }
+      }
+    } catch (e) {
+      console.warn('Failed to send multi-channel notification:', e.message)
     }
 
     res.status(201).json({ success: true, data: { id: r.notification_id, createdAt: { _seconds: Math.floor(new Date(r.created_at).getTime() / 1000) } } })
@@ -553,6 +588,75 @@ app.get('/', (req, res) => {
     }
   });
 });
+
+// =====================================================
+// User Preferences Endpoints (Firestore)
+// =====================================================
+
+// Get user notification preferences
+app.get('/api/user-preferences/:userId', async (req, res) => {
+  try {
+    if (!firebaseInitialized) {
+      return res.status(503).json({ success: false, error: 'Firebase not initialized' })
+    }
+    
+    const db = admin.firestore()
+    const userId = req.params.userId
+    const doc = await db.collection('user_preferences').doc(userId).get()
+    
+    if (!doc.exists) {
+      // Return default preferences
+      return res.json({
+        success: true,
+        data: {
+          userId: userId,
+          email: '',
+          phone: '',
+          emailEnabled: false,
+          smsEnabled: false,
+          pushEnabled: false
+        }
+      })
+    }
+    
+    res.json({ success: true, data: { userId: userId, ...doc.data() } })
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message })
+  }
+})
+
+// Save/Update user notification preferences
+app.post('/api/user-preferences/:userId', async (req, res) => {
+  try {
+    if (!firebaseInitialized) {
+      return res.status(503).json({ success: false, error: 'Firebase not initialized' })
+    }
+    
+    const db = admin.firestore()
+    const userId = req.params.userId
+    const { email, phone, emailEnabled, smsEnabled, pushEnabled } = req.body
+    
+    const preferences = {
+      email: email || '',
+      phone: phone || '',
+      emailEnabled: emailEnabled === true,
+      smsEnabled: smsEnabled === true,
+      pushEnabled: pushEnabled === true,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp()
+    }
+    
+    await db.collection('user_preferences').doc(userId).set(preferences, { merge: true })
+    
+    console.log(`✅ Updated preferences for user: ${userId}`)
+    res.json({ 
+      success: true, 
+      message: 'Preferences saved successfully',
+      data: { userId, ...preferences }
+    })
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message })
+  }
+})
 
 // =====================================================
 // Start Server

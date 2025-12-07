@@ -205,7 +205,7 @@ function App() {
           {activeTab === 'products' && <Products addToCart={addToCart} role={role} refreshSignal={productsRefreshSignal} />}
           {activeTab === 'inventory' && <Inventory />}
           {activeTab === 'health' && <HealthStatus healthStatus={healthStatus} />}
-          {activeTab === 'notifications' && <Notifications onOpenLink={openOrder} />}
+          {activeTab === 'notifications' && <Notifications onOpenLink={openOrder} userId={user.user_id} username={user.username} />}
           {activeTab === 'settings' && <NotificationSettings userId={userShortId} />}
           {role === 'manufacturer' && activeTab === 'products' && <Manufacturer onCreated={handleProductCreated} />}
           {activeTab === 'order' && <OrderDetails orderId={selectedOrderId} />}

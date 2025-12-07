@@ -628,6 +628,31 @@ app.post('/api/products', async (req, res) => {
     console.log(`⏰ Time:          ${new Date(newProduct.created_at).toLocaleString()}`);
     console.log('='.repeat(60) + '\n');
     
+    // Sync product to Firestore products_cache
+    if (firebaseInitialized) {
+      try {
+        const db = admin.firestore();
+        await db.collection('products_cache').doc(newProduct.product_id).set({
+          productId: newProduct.product_id,
+          sku: newProduct.sku,
+          name: newProduct.name,
+          description: newProduct.description || null,
+          categoryId: newProduct.category_id,
+          price: parseFloat(newProduct.price),
+          costPrice: newProduct.cost_price ? parseFloat(newProduct.cost_price) : null,
+          stockQuantity: newProduct.stock_quantity || 0,
+          minStockLevel: newProduct.min_stock_level || 10,
+          maxStockLevel: newProduct.max_stock_level || null,
+          createdBy: newProduct.created_by,
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          lastUpdated: admin.firestore.FieldValue.serverTimestamp()
+        });
+        console.log(`🔥 Product synced to Firestore products_cache`);
+      } catch (e) {
+        console.warn('Failed to sync product to Firestore:', e.message);
+      }
+    }
+    
     res.status(201).json({ success: true, data: newProduct })
   } catch (error) {
     res.status(500).json({ success: false, error: error.message })
@@ -844,6 +869,33 @@ app.post('/api/products/stock', async (req, res) => {
     console.log(`👤 Updated By:    ${created_by || 'Unknown'}`);
     console.log(`⏰ Time:          ${new Date().toLocaleString()}`);
     console.log('='.repeat(60) + '\n');
+    
+    // Sync stock update to Firestore products_cache
+    if (firebaseInitialized) {
+      try {
+        const db = admin.firestore();
+        await db.collection('products_cache').doc(prod.product_id).update({
+          stockQuantity: newQty,
+          lastUpdated: admin.firestore.FieldValue.serverTimestamp()
+        });
+        console.log(`🔥 Stock update synced to Firestore products_cache`);
+      } catch (e) {
+        // If document doesn't exist, create it
+        try {
+          await db.collection('products_cache').doc(prod.product_id).set({
+            productId: prod.product_id,
+            name: updated.rows[0].name,
+            sku: updated.rows[0].sku,
+            price: parseFloat(updated.rows[0].price),
+            stockQuantity: newQty,
+            lastUpdated: admin.firestore.FieldValue.serverTimestamp()
+          });
+          console.log(`🔥 Product created in Firestore products_cache`);
+        } catch (e2) {
+          console.warn('Failed to sync stock to Firestore:', e2.message);
+        }
+      }
+    }
     
     res.json({ success: true, data: updated.rows[0] })
   } catch (error) {

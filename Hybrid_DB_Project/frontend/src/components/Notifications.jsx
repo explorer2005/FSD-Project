@@ -2,20 +2,17 @@ import { useState, useEffect } from 'react'
 import './Notifications.css'
 import axios from 'axios'
 
-const DEFAULT_USER_ID = 'user1'
-
-function Notifications({ onOpenLink }) {
-  const [userId, setUserId] = useState(DEFAULT_USER_ID)
+function Notifications({ onOpenLink, userId: loggedInUserId, username }) {
   const [notifications, setNotifications] = useState([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
 
   useEffect(() => {
     let es
-    if (userId) {
+    if (loggedInUserId) {
       try {
-        // subscribe using short id param for simplicity
-        es = new EventSource(`http://localhost:4000/events?userShortId=${encodeURIComponent(userId)}`)
+        // subscribe using user ID for real-time notifications
+        es = new EventSource(`http://localhost:4000/events?userId=${encodeURIComponent(loggedInUserId)}`)
         es.onmessage = (e) => {
           try {
             const data = JSON.parse(e.data)
@@ -35,18 +32,17 @@ function Notifications({ onOpenLink }) {
     return () => {
       if (es) es.close()
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId])
+  }, [loggedInUserId])
 
-  const fetchNotifications = async (id = userId) => {
-    if (!id) {
-      setError('Please provide a user ID')
+  const fetchNotifications = async () => {
+    if (!loggedInUserId) {
+      setError('No user logged in')
       return
     }
     try {
       setLoading(true)
-      // Use Postgres-backed notifications endpoint (fallback to Firestore if available)
-      const response = await axios.get(`http://localhost:4000/api/notifications/${encodeURIComponent(id)}`)
+      // Use Postgres-backed notifications endpoint filtered by user ID
+      const response = await axios.get(`http://localhost:4000/api/notifications/${encodeURIComponent(loggedInUserId)}`)
       setNotifications(response.data.data || [])
       setError(null)
     } catch (err) {
@@ -69,27 +65,20 @@ function Notifications({ onOpenLink }) {
   }
 
   useEffect(() => {
-    fetchNotifications(DEFAULT_USER_ID)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+    if (loggedInUserId) {
+      fetchNotifications()
+    }
+  }, [loggedInUserId])
 
   return (
     <div className="notifications">
       <div className="notifications-header">
         <div>
-          <h2>User Notifications</h2>
-          <p>Live notifications (Postgres + Firestore) — real-time updates enabled</p>
+          <h2>My Notifications</h2>
+          <p>Live notifications for {username} — real-time updates enabled</p>
         </div>
         <div className="user-input">
-          <label htmlFor="userId">User ID</label>
-          <input
-            id="userId"
-            type="text"
-            value={userId}
-            onChange={(e) => setUserId(e.target.value)}
-            placeholder="Enter user ID"
-          />
-          <button onClick={() => fetchNotifications()}>Load Notifications</button>
+          <button onClick={() => fetchNotifications()}>Refresh Notifications</button>
         </div>
       </div>
 

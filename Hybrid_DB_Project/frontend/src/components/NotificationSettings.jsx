@@ -4,11 +4,17 @@ import axios from 'axios'
 
 function NotificationSettings({ userId }) {
   const [preferences, setPreferences] = useState({
-    email: '',
-    phone: '',
-    emailEnabled: false,
-    smsEnabled: false,
-    pushEnabled: false
+    notification_email: '',
+    notification_phone: '',
+    email_enabled: false,
+    sms_enabled: false,
+    push_enabled: false,
+    order_notifications: true,
+    low_stock_alerts: true,
+    system_alerts: true,
+    marketing_emails: false,
+    daily_digest: false,
+    weekly_summary: false
   })
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -57,7 +63,7 @@ function NotificationSettings({ userId }) {
       setMessage('📤 Sending test notification...')
       
       const response = await axios.post('http://localhost:4000/api/notifications', {
-        userShortId: userId,
+        userId: userId,
         type: 'test',
         title: 'Test Notification',
         message: 'This is a test notification from Hybrid DB Project! If you received this via email or SMS, your notification system is working correctly. 🎉',
@@ -103,24 +109,27 @@ function NotificationSettings({ userId }) {
             <input
               id="email"
               type="email"
-              value={preferences.email}
-              onChange={(e) => setPreferences({ ...preferences, email: e.target.value })}
+              value={preferences.notification_email || ''}
+              onChange={(e) => setPreferences({ ...preferences, notification_email: e.target.value })}
               placeholder="your.email@example.com"
               disabled={saving}
             />
+            <p className="help-text">
+              Enter the email where you want to receive notifications
+            </p>
           </div>
           <div className="form-group checkbox">
             <label>
               <input
                 type="checkbox"
-                checked={preferences.emailEnabled}
-                onChange={(e) => setPreferences({ ...preferences, emailEnabled: e.target.checked })}
+                checked={preferences.email_enabled}
+                onChange={(e) => setPreferences({ ...preferences, email_enabled: e.target.checked })}
                 disabled={saving}
               />
-              <span>Enable email notifications</span>
+              <span>✅ Enable email notifications</span>
             </label>
             <p className="help-text">
-              You'll receive order confirmations, shipping updates, and alerts via email
+              Receive order confirmations, shipping updates, and alerts via email
             </p>
           </div>
         </div>
@@ -128,28 +137,28 @@ function NotificationSettings({ userId }) {
         <div className="form-section">
           <h3>📱 SMS Notifications</h3>
           <div className="form-group">
-            <label htmlFor="phone">Phone Number</label>
+            <label htmlFor="phone">Phone Number (with country code)</label>
             <input
               id="phone"
               type="tel"
-              value={preferences.phone}
-              onChange={(e) => setPreferences({ ...preferences, phone: e.target.value })}
-              placeholder="+1234567890 (with country code)"
+              value={preferences.notification_phone || ''}
+              onChange={(e) => setPreferences({ ...preferences, notification_phone: e.target.value })}
+              placeholder="+1234567890"
               disabled={saving}
             />
             <p className="help-text">
-              Include country code (e.g., +1 for US, +91 for India)
+              Must include country code (e.g., +1 for US, +91 for India)
             </p>
           </div>
           <div className="form-group checkbox">
             <label>
               <input
                 type="checkbox"
-                checked={preferences.smsEnabled}
-                onChange={(e) => setPreferences({ ...preferences, smsEnabled: e.target.checked })}
+                checked={preferences.sms_enabled}
+                onChange={(e) => setPreferences({ ...preferences, sms_enabled: e.target.checked })}
                 disabled={saving}
               />
-              <span>Enable SMS notifications</span>
+              <span>✅ Enable SMS notifications</span>
             </label>
             <p className="help-text">
               Get instant text message alerts for important updates
@@ -158,20 +167,68 @@ function NotificationSettings({ userId }) {
         </div>
 
         <div className="form-section">
-          <h3>🔔 Push Notifications</h3>
+          <h3>🔔 In-App Notifications</h3>
           <div className="form-group checkbox">
             <label>
               <input
                 type="checkbox"
-                checked={preferences.pushEnabled}
-                onChange={(e) => setPreferences({ ...preferences, pushEnabled: e.target.checked })}
-                disabled={true}
+                checked={preferences.push_enabled}
+                onChange={(e) => setPreferences({ ...preferences, push_enabled: e.target.checked })}
+                disabled={saving}
               />
-              <span>Enable push notifications (Coming soon)</span>
+              <span>✅ Enable in-app notifications</span>
             </label>
             <p className="help-text">
-              Browser and mobile push notifications via Firebase Cloud Messaging
+              Show real-time notifications in the app (always recommended)
             </p>
+          </div>
+        </div>
+
+        <div className="form-section">
+          <h3>🔕 Notification Types</h3>
+          <div className="form-group checkbox">
+            <label>
+              <input
+                type="checkbox"
+                checked={preferences.order_notifications}
+                onChange={(e) => setPreferences({ ...preferences, order_notifications: e.target.checked })}
+                disabled={saving}
+              />
+              <span>🛒 Order notifications</span>
+            </label>
+          </div>
+          <div className="form-group checkbox">
+            <label>
+              <input
+                type="checkbox"
+                checked={preferences.low_stock_alerts}
+                onChange={(e) => setPreferences({ ...preferences, low_stock_alerts: e.target.checked })}
+                disabled={saving}
+              />
+              <span>📦 Low stock alerts</span>
+            </label>
+          </div>
+          <div className="form-group checkbox">
+            <label>
+              <input
+                type="checkbox"
+                checked={preferences.system_alerts}
+                onChange={(e) => setPreferences({ ...preferences, system_alerts: e.target.checked })}
+                disabled={saving}
+              />
+              <span>⚠️ System alerts</span>
+            </label>
+          </div>
+          <div className="form-group checkbox">
+            <label>
+              <input
+                type="checkbox"
+                checked={preferences.marketing_emails}
+                onChange={(e) => setPreferences({ ...preferences, marketing_emails: e.target.checked })}
+                disabled={saving}
+              />
+              <span>📰 Marketing emails</span>
+            </label>
           </div>
         </div>
 
@@ -181,13 +238,13 @@ function NotificationSettings({ userId }) {
             onClick={handleSave}
             disabled={saving || !userId}
           >
-            {saving ? 'Saving...' : '💾 Save Preferences'}
+            {saving ? '⏳ Saving...' : '💾 Save Preferences'}
           </button>
           
           <button 
             className="btn btn-secondary"
             onClick={handleTestNotification}
-            disabled={saving || !userId || (!preferences.emailEnabled && !preferences.smsEnabled)}
+            disabled={saving || !userId}
           >
             🧪 Send Test Notification
           </button>
@@ -197,18 +254,23 @@ function NotificationSettings({ userId }) {
       <div className="settings-info">
         <h4>ℹ️ How it works:</h4>
         <ul>
-          <li><strong>Email:</strong> Notifications sent via Gmail SMTP (configured in backend)</li>
-          <li><strong>SMS:</strong> Notifications sent via Twilio API (requires Twilio account)</li>
-          <li><strong>Storage:</strong> Preferences saved in Firebase Firestore</li>
-          <li><strong>Privacy:</strong> Your phone and email are encrypted and stored securely</li>
+          <li><strong>Email:</strong> Notifications sent via Nodemailer with Gmail SMTP</li>
+          <li><strong>SMS:</strong> Notifications sent via Twilio API (requires account)</li>
+          <li><strong>Storage:</strong> Preferences saved in PostgreSQL database</li>
+          <li><strong>Privacy:</strong> Your contact info is stored securely</li>
         </ul>
         
         <div className="warning-box">
-          <strong>⚠️ Important:</strong> To enable email and SMS delivery, the backend must be configured with:
+          <strong>⚠️ Backend Configuration Required:</strong>
+          <p>To enable email and SMS delivery, add these to your <code>.env</code> file:</p>
           <ul>
-            <li>EMAIL_USER and EMAIL_PASSWORD (Gmail app password)</li>
-            <li>TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_PHONE_NUMBER</li>
+            <li><code>EMAIL_USER</code> - Your Gmail address</li>
+            <li><code>EMAIL_PASSWORD</code> - Gmail app password (not your regular password)</li>
+            <li><code>TWILIO_ACCOUNT_SID</code> - From Twilio dashboard</li>
+            <li><code>TWILIO_AUTH_TOKEN</code> - From Twilio dashboard</li>
+            <li><code>TWILIO_PHONE_NUMBER</code> - Your Twilio phone number</li>
           </ul>
+          <p>Without this configuration, only in-app notifications will work.</p>
         </div>
       </div>
     </div>

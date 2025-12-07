@@ -206,7 +206,7 @@ function App() {
           {activeTab === 'inventory' && <Inventory />}
           {activeTab === 'health' && <HealthStatus healthStatus={healthStatus} />}
           {activeTab === 'notifications' && <Notifications onOpenLink={openOrder} userId={user.user_id} username={user.username} />}
-          {activeTab === 'settings' && <NotificationSettings userId={userShortId} />}
+          {activeTab === 'settings' && <NotificationSettings userId={user.user_id} />}
           {role === 'manufacturer' && activeTab === 'products' && <Manufacturer onCreated={handleProductCreated} />}
           {activeTab === 'order' && <OrderDetails orderId={selectedOrderId} />}
 
@@ -229,9 +229,9 @@ function App() {
               {cart.length > 0 && (
                 <div className="cart-actions">
                   <button onClick={async () => {
-                    const result = await checkout(null)
+                    const result = await checkout(user.user_id)
                     if (!result.success) alert('Checkout failed: ' + (result.error || 'unknown'))
-                    else alert('Order placed successfully')
+                    else alert('Order placed successfully! Check your email for confirmation.')
                   }}>Checkout</button>
                 </div>
               )}

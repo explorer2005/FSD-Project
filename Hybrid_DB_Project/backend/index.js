@@ -350,6 +350,133 @@ app.get('/api/users', async (req, res) => {
 });
 
 // =====================================================
+// User Notification Preferences Endpoints
+// =====================================================
+
+// Get user notification preferences
+app.get('/api/user-preferences/:userId', async (req, res) => {
+  try {
+    const { userId } = req.params;
+
+    const result = await pool.query(
+      'SELECT * FROM user_preferences WHERE user_id = $1',
+      [userId]
+    );
+
+    if (result.rows.length === 0) {
+      // Create default preferences if not exists
+      const userResult = await pool.query('SELECT email FROM users WHERE user_id = $1', [userId]);
+      if (userResult.rows.length === 0) {
+        return res.status(404).json({ success: false, error: 'User not found' });
+      }
+
+      const defaultPrefs = await pool.query(
+        `INSERT INTO user_preferences (user_id, notification_email, email_enabled, push_enabled)
+         VALUES ($1, $2, false, true)
+         RETURNING *`,
+        [userId, userResult.rows[0].email]
+      );
+
+      return res.json({ 
+        success: true, 
+        data: defaultPrefs.rows[0],
+        message: 'Default preferences created'
+      });
+    }
+
+    res.json({ 
+      success: true, 
+      data: result.rows[0] 
+    });
+  } catch (error) {
+    console.error('Error fetching preferences:', error.message);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// Update user notification preferences
+app.post('/api/user-preferences/:userId', async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const { 
+      notification_email, 
+      notification_phone, 
+      email_enabled, 
+      sms_enabled,
+      push_enabled,
+      order_notifications,
+      low_stock_alerts,
+      system_alerts,
+      marketing_emails,
+      daily_digest,
+      weekly_summary
+    } = req.body;
+
+    // Check if preferences exist
+    const existing = await pool.query(
+      'SELECT preference_id FROM user_preferences WHERE user_id = $1',
+      [userId]
+    );
+
+    let result;
+    if (existing.rows.length === 0) {
+      // Create new preferences
+      result = await pool.query(
+        `INSERT INTO user_preferences (
+          user_id, notification_email, notification_phone, 
+          email_enabled, sms_enabled, push_enabled,
+          order_notifications, low_stock_alerts, system_alerts, 
+          marketing_emails, daily_digest, weekly_summary
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        RETURNING *`,
+        [userId, notification_email, notification_phone, email_enabled, sms_enabled, push_enabled,
+         order_notifications, low_stock_alerts, system_alerts, marketing_emails, daily_digest, weekly_summary]
+      );
+    } else {
+      // Update existing preferences
+      result = await pool.query(
+        `UPDATE user_preferences 
+         SET notification_email = COALESCE($2, notification_email),
+             notification_phone = COALESCE($3, notification_phone),
+             email_enabled = COALESCE($4, email_enabled),
+             sms_enabled = COALESCE($5, sms_enabled),
+             push_enabled = COALESCE($6, push_enabled),
+             order_notifications = COALESCE($7, order_notifications),
+             low_stock_alerts = COALESCE($8, low_stock_alerts),
+             system_alerts = COALESCE($9, system_alerts),
+             marketing_emails = COALESCE($10, marketing_emails),
+             daily_digest = COALESCE($11, daily_digest),
+             weekly_summary = COALESCE($12, weekly_summary),
+             updated_at = CURRENT_TIMESTAMP
+         WHERE user_id = $1
+         RETURNING *`,
+        [userId, notification_email, notification_phone, email_enabled, sms_enabled, push_enabled,
+         order_notifications, low_stock_alerts, system_alerts, marketing_emails, daily_digest, weekly_summary]
+      );
+    }
+
+    console.log('\n' + '='.repeat(60));
+    console.log('⚙️  USER PREFERENCES UPDATED');
+    console.log('='.repeat(60));
+    console.log(`👤 User ID:       ${userId}`);
+    console.log(`📧 Email:         ${notification_email || 'Not set'}`);
+    console.log(`📧 Email Enabled: ${email_enabled ? '✅ YES' : '❌ NO'}`);
+    console.log(`📱 SMS Enabled:   ${sms_enabled ? '✅ YES' : '❌ NO'}`);
+    console.log(`🔔 Push Enabled:  ${push_enabled ? '✅ YES' : '❌ NO'}`);
+    console.log('='.repeat(60) + '\n');
+
+    res.json({ 
+      success: true, 
+      message: 'Preferences saved successfully',
+      data: result.rows[0] 
+    });
+  } catch (error) {
+    console.error('Error saving preferences:', error.message);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// =====================================================
 // PostgreSQL Endpoints
 // =====================================================
 
@@ -700,27 +827,59 @@ app.post('/api/notifications', async (req, res) => {
 
     // Send Email & SMS if user preferences are set
     try {
-      if (firebaseInitialized) {
-        const db = admin.firestore()
-        const userKey = r.user_short_id || r.user_id
-        if (userKey) {
-          const prefsDoc = await db.collection('user_preferences').doc(userKey).get()
-          if (prefsDoc.exists) {
-            const prefs = prefsDoc.data()
-            console.log(`📧 Sending multi-channel notification for user: ${userKey}`)
-            const deliveryResults = await sendMultiChannelNotification(prefs, {
-              title: r.title,
-              message: r.message,
-              type: r.type,
-              linkUrl: r.link_url,
-              metadata: r.metadata
-            })
-            console.log('📊 Delivery results:', deliveryResults)
-          }
+      console.log(`🔍 Checking email preferences for user: ${r.user_id}`);
+      const prefsResult = await pool.query(
+        'SELECT * FROM user_preferences WHERE user_id = $1',
+        [r.user_id]
+      );
+      
+      console.log(`🔍 Found ${prefsResult.rows.length} preference records`);
+      
+      if (prefsResult.rows.length > 0) {
+        const prefs = prefsResult.rows[0];
+        console.log(`🔍 Preferences:`, {
+          email: prefs.notification_email,
+          emailEnabled: prefs.email_enabled,
+          smsEnabled: prefs.sms_enabled,
+          orderNotifs: prefs.order_notifications,
+          stockAlerts: prefs.low_stock_alerts,
+          systemAlerts: prefs.system_alerts
+        });
+        
+        // Check if user wants this type of notification
+        const shouldSend = (r.type.includes('order') && prefs.order_notifications !== false) ||
+                          (r.type.includes('stock') && prefs.low_stock_alerts !== false) ||
+                          (r.type.includes('system') && prefs.system_alerts !== false) ||
+                          (r.type === 'test');
+        
+        console.log(`🔍 Should send: ${shouldSend}, Type: ${r.type}`);
+        console.log(`🔍 Email enabled: ${prefs.email_enabled}, SMS enabled: ${prefs.sms_enabled}`);
+        
+        if (shouldSend && (prefs.email_enabled || prefs.sms_enabled)) {
+          console.log(`📧 Sending multi-channel notification for user: ${r.user_id}`);
+          
+          const deliveryResults = await sendMultiChannelNotification({
+            email: prefs.notification_email,
+            phone: prefs.notification_phone,
+            emailEnabled: prefs.email_enabled,
+            smsEnabled: prefs.sms_enabled
+          }, {
+            title: r.title,
+            message: r.message,
+            type: r.type,
+            linkUrl: r.link_url,
+            metadata: r.metadata
+          });
+          
+          console.log('📊 Delivery results:', JSON.stringify(deliveryResults));
+        } else {
+          console.log('⚠️  Not sending: shouldSend =', shouldSend, ', email_enabled =', prefs.email_enabled, ', sms_enabled =', prefs.sms_enabled);
         }
+      } else {
+        console.log('⚠️  No preferences found for user');
       }
     } catch (e) {
-      console.warn('Failed to send multi-channel notification:', e.message)
+      console.warn('Failed to send multi-channel notification:', e.message);
     }
 
     res.status(201).json({ success: true, data: { id: r.notification_id, createdAt: { _seconds: Math.floor(new Date(r.created_at).getTime() / 1000) } } })
@@ -890,13 +1049,56 @@ app.post('/api/orders', async (req, res) => {
     try {
       const link = `/orders/${order.order_id}`
       const resN = await pool.query(
-        'INSERT INTO notifications(user_id, user_short_id, type, title, message, is_read, link_url, metadata) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING notification_id, user_short_id, created_at',
-        [user_id, user_short_id, 'order', 'Order Placed', `Your order ${order.order_number} was placed.`, false, link, { orderId: order.order_id }]
+        'INSERT INTO notifications(user_id, user_short_id, type, title, message, is_read, link_url, metadata) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',
+        [user_id, user_short_id, 'order', 'Order Placed', `Your order ${order.order_number} has been placed successfully! Total: $${total_amount.toFixed(2)}`, false, link, { orderId: order.order_id, orderNumber: order.order_number, totalAmount: total_amount }]
       )
+      
+      const notif = resN.rows[0]
+      
+      // Send email notification if user has email enabled
+      try {
+        console.log(`🔍 Checking order email for user_id: ${user_id}`);
+        const prefsResult = await pool.query(
+          'SELECT * FROM user_preferences WHERE user_id = $1',
+          [user_id]
+        );
+        
+        console.log(`🔍 Found ${prefsResult.rows.length} preferences for order notification`);
+        
+        if (prefsResult.rows.length > 0) {
+          const prefs = prefsResult.rows[0];
+          console.log(`🔍 Email enabled: ${prefs.email_enabled}, Order notifs: ${prefs.order_notifications}, Email: ${prefs.notification_email}`);
+          
+          if (prefs.email_enabled && prefs.order_notifications !== false) {
+            console.log(`📧 Sending order confirmation email to: ${prefs.notification_email}`);
+            
+            const deliveryResults = await sendMultiChannelNotification({
+              email: prefs.notification_email,
+              phone: prefs.notification_phone,
+              emailEnabled: prefs.email_enabled,
+              smsEnabled: prefs.sms_enabled && prefs.order_notifications !== false
+            }, {
+              title: 'Order Placed',
+              message: `Your order ${order.order_number} has been placed successfully!\n\nTotal Amount: $${total_amount.toFixed(2)}\nItems: ${items.length}\n\nThank you for your order!`,
+              type: 'order',
+              linkUrl: link,
+              metadata: { orderId: order.order_id, orderNumber: order.order_number, totalAmount: total_amount }
+            });
+            
+            console.log('📊 Order email delivery:', JSON.stringify(deliveryResults));
+          } else {
+            console.log(`⚠️ Not sending order email: email_enabled=${prefs.email_enabled}, order_notifications=${prefs.order_notifications}`);
+          }
+        } else {
+          console.log(`⚠️ No user preferences found for user_id: ${user_id}`);
+        }
+      } catch (emailErr) {
+        console.error('❌ Failed to send order email:', emailErr.message);
+      }
+      
       // Emit NOTIFY for listeners
       try {
-        const inserted = resN.rows[0]
-        const payload = JSON.stringify({ id: inserted.notification_id, userId: user_id, userShortId: inserted.user_short_id || user_short_id, type: 'order', title: 'Order Placed', message: `Your order ${order.order_number} was placed.`, linkUrl: link, metadata: { orderId: order.order_id }, createdAt: { _seconds: Math.floor(new Date(inserted.created_at).getTime() / 1000) } })
+        const payload = JSON.stringify({ id: notif.notification_id, userId: user_id, userShortId: notif.user_short_id || user_short_id, type: 'order', title: 'Order Placed', message: notif.message, linkUrl: link, metadata: notif.metadata, createdAt: { _seconds: Math.floor(new Date(notif.created_at).getTime() / 1000) } })
         // NOTIFY doesn't support $1 parameters, must use string interpolation
         const escapedPayload = payload.replace(/'/g, "''")
         await pool.query(`NOTIFY notifications_channel, '${escapedPayload}'`)
@@ -908,17 +1110,16 @@ app.post('/api/orders', async (req, res) => {
       if (firebaseInitialized) {
         try {
           const db = admin.firestore()
-          const inserted = resN.rows[0]
           await db.collection('notifications').add({
-            notificationId: inserted.notification_id, // PostgreSQL reference
+            notificationId: notif.notification_id, // PostgreSQL reference
             userId: user_id,
             userShortId: user_short_id,
             type: 'order',
             title: 'Order Placed',
-            message: `Your order ${order.order_number} was placed.`,
+            message: notif.message,
             isRead: false,
             linkUrl: link,
-            metadata: { orderId: order.order_id, orderNumber: order.order_number },
+            metadata: notif.metadata,
             createdAt: admin.firestore.FieldValue.serverTimestamp()
           })
           console.log(`🔥 Order notification synced to Firestore`)

@@ -10,6 +10,7 @@ const { Pool } = require('pg');
 const admin = require('firebase-admin');
 const path = require('path');
 const fs = require('fs');
+const bcrypt = require('bcrypt');
 require('dotenv').config();
 
 // Import notification service
@@ -145,6 +146,206 @@ app.get('/health', async (req, res) => {
       message: error.message,
       timestamp: new Date().toISOString()
     });
+  }
+});
+
+// =====================================================
+// Authentication Endpoints
+// =====================================================
+
+// Register new user (Customer or Manufacturer)
+app.post('/api/auth/register', async (req, res) => {
+  try {
+    const { username, email, password, full_name, phone, role } = req.body;
+
+    // Validation
+    if (!username || !email || !password || !full_name) {
+      return res.status(400).json({ 
+        success: false, 
+        error: 'Username, email, password, and full name are required' 
+      });
+    }
+
+    // Validate role
+    const validRoles = ['customer', 'manufacturer', 'admin', 'manager', 'staff'];
+    const userRole = role || 'customer';
+    if (!validRoles.includes(userRole)) {
+      return res.status(400).json({ 
+        success: false, 
+        error: 'Invalid role. Must be customer, manufacturer, admin, manager, or staff' 
+      });
+    }
+
+    // Check if user already exists
+    const existingUser = await pool.query(
+      'SELECT user_id FROM users WHERE username = $1 OR email = $2',
+      [username, email]
+    );
+
+    if (existingUser.rows.length > 0) {
+      return res.status(409).json({ 
+        success: false, 
+        error: 'Username or email already exists' 
+      });
+    }
+
+    // Hash password
+    const saltRounds = 10;
+    const password_hash = await bcrypt.hash(password, saltRounds);
+
+    // Insert new user
+    const result = await pool.query(
+      `INSERT INTO users (username, email, password_hash, full_name, phone, role)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING user_id, username, email, full_name, phone, role, is_active, created_at`,
+      [username, email, password_hash, full_name, phone || null, userRole]
+    );
+
+    const newUser = result.rows[0];
+
+    // 👤 TERMINAL LOG: User Registration
+    console.log('\n' + '='.repeat(60));
+    console.log('👤 NEW USER REGISTERED');
+    console.log('='.repeat(60));
+    console.log(`📋 User ID:   ${newUser.user_id}`);
+    console.log(`👔 Role:      ${newUser.role.toUpperCase()}`);
+    console.log(`📧 Email:     ${newUser.email}`);
+    console.log(`🏷️  Username:  ${newUser.username}`);
+    console.log(`📝 Full Name: ${newUser.full_name}`);
+    console.log(`📞 Phone:     ${newUser.phone || 'N/A'}`);
+    console.log(`⏰ Registered: ${new Date(newUser.created_at).toLocaleString()}`);
+    console.log('='.repeat(60) + '\n');
+
+    // Sync to Firestore if available
+    if (firebaseInitialized) {
+      try {
+        const db = admin.firestore();
+        await db.collection('users').doc(newUser.user_id).set({
+          userId: newUser.user_id,
+          username: newUser.username,
+          email: newUser.email,
+          fullName: newUser.full_name,
+          phone: newUser.phone || null,
+          role: newUser.role,
+          isActive: newUser.is_active,
+          createdAt: admin.firestore.FieldValue.serverTimestamp()
+        });
+        console.log(`🔥 User synced to Firestore`);
+      } catch (e) {
+        console.warn('Failed to sync user to Firestore:', e.message);
+      }
+    }
+
+    res.status(201).json({
+      success: true,
+      message: `${userRole.charAt(0).toUpperCase() + userRole.slice(1)} registered successfully`,
+      user: {
+        user_id: newUser.user_id,
+        username: newUser.username,
+        email: newUser.email,
+        full_name: newUser.full_name,
+        role: newUser.role,
+        phone: newUser.phone
+      }
+    });
+  } catch (error) {
+    console.error('Registration error:', error.message);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// Login endpoint
+app.post('/api/auth/login', async (req, res) => {
+  try {
+    const { username, password } = req.body;
+
+    if (!username || !password) {
+      return res.status(400).json({ 
+        success: false, 
+        error: 'Username and password are required' 
+      });
+    }
+
+    // Find user
+    const result = await pool.query(
+      'SELECT user_id, username, email, password_hash, full_name, phone, role, is_active FROM users WHERE username = $1 OR email = $1',
+      [username]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(401).json({ 
+        success: false, 
+        error: 'Invalid credentials' 
+      });
+    }
+
+    const user = result.rows[0];
+
+    // Check if user is active
+    if (!user.is_active) {
+      return res.status(403).json({ 
+        success: false, 
+        error: 'Account is deactivated' 
+      });
+    }
+
+    // Verify password
+    const passwordMatch = await bcrypt.compare(password, user.password_hash);
+
+    if (!passwordMatch) {
+      return res.status(401).json({ 
+        success: false, 
+        error: 'Invalid credentials' 
+      });
+    }
+
+    // Update last login
+    await pool.query(
+      'UPDATE users SET last_login = CURRENT_TIMESTAMP WHERE user_id = $1',
+      [user.user_id]
+    );
+
+    // 🔐 TERMINAL LOG: User Login
+    console.log('\n' + '='.repeat(60));
+    console.log('🔐 USER LOGIN');
+    console.log('='.repeat(60));
+    console.log(`👤 User:     ${user.username}`);
+    console.log(`👔 Role:     ${user.role.toUpperCase()}`);
+    console.log(`📧 Email:    ${user.email}`);
+    console.log(`⏰ Time:     ${new Date().toLocaleString()}`);
+    console.log('='.repeat(60) + '\n');
+
+    res.json({
+      success: true,
+      message: 'Login successful',
+      user: {
+        user_id: user.user_id,
+        username: user.username,
+        email: user.email,
+        full_name: user.full_name,
+        role: user.role,
+        phone: user.phone
+      }
+    });
+  } catch (error) {
+    console.error('Login error:', error.message);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// Get all users (for admin/debug)
+app.get('/api/users', async (req, res) => {
+  try {
+    const result = await pool.query(
+      'SELECT user_id, username, email, full_name, phone, role, is_active, created_at, last_login FROM users ORDER BY created_at DESC'
+    );
+    res.json({ 
+      success: true, 
+      count: result.rows.length, 
+      users: result.rows 
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
   }
 });
 
@@ -317,10 +518,28 @@ app.post('/api/notifications', async (req, res) => {
     )
     const r = result.rows[0]
     
+    // 🔔 TERMINAL LOG: Notification Created
+    console.log('\n' + '='.repeat(60))
+    console.log('🔔 NEW NOTIFICATION CREATED')
+    console.log('='.repeat(60))
+    console.log(`📋 ID:      ${r.notification_id}`)
+    console.log(`👤 User:    ${r.user_short_id || r.user_id}`)
+    console.log(`📌 Type:    ${r.type.toUpperCase()}`)
+    console.log(`📝 Title:   ${r.title}`)
+    console.log(`💬 Message: ${r.message}`)
+    console.log(`🔗 Link:    ${r.link_url || 'N/A'}`)
+    console.log(`⏰ Time:    ${new Date(r.created_at).toLocaleString()}`)
+    if (Object.keys(r.metadata || {}).length > 0) {
+      console.log(`📊 Metadata: ${JSON.stringify(r.metadata)}`)
+    }
+    console.log('='.repeat(60) + '\n')
+    
     // Emit Postgres notify for realtime listeners
     try {
       const payload = JSON.stringify({ id: r.notification_id, userId: r.user_id, userShortId: r.user_short_id, type: r.type, title: r.title, message: r.message, linkUrl: r.link_url, metadata: r.metadata, createdAt: { _seconds: Math.floor(new Date(r.created_at).getTime() / 1000) } })
-      await pool.query("NOTIFY notifications_channel, $1", [payload])
+      // NOTIFY doesn't support $1 parameters, must use string interpolation
+      const escapedPayload = payload.replace(/'/g, "''")
+      await pool.query(`NOTIFY notifications_channel, '${escapedPayload}'`)
     } catch (e) {
       console.warn('Failed to NOTIFY notifications_channel:', e.message)
     }
@@ -329,7 +548,8 @@ app.post('/api/notifications', async (req, res) => {
     if (firebaseInitialized) {
       try {
         const db = admin.firestore()
-        await db.collection('notifications').add({
+        const firestoreDoc = await db.collection('notifications').add({
+          notificationId: r.notification_id, // PostgreSQL reference
           userId: r.user_id,
           userShortId: r.user_short_id || null,
           type: r.type,
@@ -340,6 +560,7 @@ app.post('/api/notifications', async (req, res) => {
           metadata: r.metadata || {},
           createdAt: admin.firestore.FieldValue.serverTimestamp()
         })
+        console.log(`🔥 Firestore document created: ${firestoreDoc.id}`)
       } catch (e) {
         console.warn('Failed to write notification to Firestore:', e.message)
       }
@@ -389,7 +610,25 @@ app.post('/api/products', async (req, res) => {
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
       [sku, name, description, category_id, price, cost_price, stock_quantity, min_stock_level, max_stock_level, created_by]
     )
-    res.status(201).json({ success: true, data: result.rows[0] })
+    
+    const newProduct = result.rows[0];
+    
+    // 🆕 TERMINAL LOG: New Product Created
+    console.log('\n' + '='.repeat(60));
+    console.log('🆕 NEW PRODUCT CREATED BY MANUFACTURER');
+    console.log('='.repeat(60));
+    console.log(`🏷️  Product ID:    ${newProduct.product_id}`);
+    console.log(`📦 SKU:           ${newProduct.sku}`);
+    console.log(`📝 Name:          ${newProduct.name}`);
+    console.log(`📂 Category:      ${category_id || 'N/A'}`);
+    console.log(`💰 Price:         $${parseFloat(newProduct.price).toFixed(2)}`);
+    console.log(`📊 Initial Stock: ${newProduct.stock_quantity} units`);
+    console.log(`⚠️  Min Level:     ${newProduct.min_stock_level} units`);
+    console.log(`👤 Created By:    ${created_by || 'Unknown'}`);
+    console.log(`⏰ Time:          ${new Date(newProduct.created_at).toLocaleString()}`);
+    console.log('='.repeat(60) + '\n');
+    
+    res.status(201).json({ success: true, data: newProduct })
   } catch (error) {
     res.status(500).json({ success: false, error: error.message })
   }
@@ -425,15 +664,28 @@ app.post('/api/orders', async (req, res) => {
 
     const order = orderRes.rows[0]
 
+    // 🛒 TERMINAL LOG: Order Created Header
+    console.log('\n' + '='.repeat(70))
+    console.log('🛒 NEW ORDER CREATED - CUSTOMER CHECKOUT')
+    console.log('='.repeat(70))
+    console.log(`📋 Order Number: ${order.order_number}`)
+    console.log(`👤 User ID:      ${user_short_id || user_id || 'Guest'}`)
+    console.log(`💳 Payment:      ${payment_method}`)
+    console.log(`📍 Shipping:     ${shipping_address || 'N/A'}`)
+    console.log(`⏰ Date:         ${new Date(order.order_date || order.created_at).toLocaleString()}`)
+    console.log('-'.repeat(70))
+    console.log('PRODUCTS IN CART:')
+
     // Process each item: insert order_items, update product stock, insert inventory_transactions
     for (const it of items) {
       const { product_id, quantity, unit_price } = it
       // get current stock
-      const prodRes = await client.query('SELECT stock_quantity FROM products WHERE product_id = $1 FOR UPDATE', [product_id])
+      const prodRes = await client.query('SELECT product_id, name, stock_quantity FROM products WHERE product_id = $1 FOR UPDATE', [product_id])
       if (prodRes.rows.length === 0) {
         throw new Error(`Product not found: ${product_id}`)
       }
-      const prevQty = prodRes.rows[0].stock_quantity
+      const prod = prodRes.rows[0]
+      const prevQty = prod.stock_quantity
       if (prevQty < quantity) {
         throw new Error(`Insufficient stock for product ${product_id}`)
       }
@@ -453,7 +705,20 @@ app.post('/api/orders', async (req, res) => {
          VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
         [product_id, 'sale', -Math.abs(quantity), prevQty, newQty, unit_price, order.order_id, 'order']
       )
+
+      // 📦 TERMINAL LOG: Product Line Item
+      console.log(`  • ${prod.name}`)
+      console.log(`    Quantity: ${quantity} × $${parseFloat(unit_price).toFixed(2)} = $${lineTotal.toFixed(2)}`)
+      console.log(`    Stock Updated: ${prevQty} → ${newQty} (${-quantity})`)
     }
+
+    console.log('-'.repeat(70))
+    console.log(`💰 SUBTOTAL:     $${subtotal.toFixed(2)}`)
+    console.log(`📊 TAX:          $${tax_amount.toFixed(2)}`)
+    console.log(`🚚 SHIPPING:     $${shipping_cost.toFixed(2)}`)
+    console.log(`🎁 DISCOUNT:     -$${discount_amount.toFixed(2)}`)
+    console.log(`💵 TOTAL AMOUNT: $${total_amount.toFixed(2)}`)
+    console.log('='.repeat(70) + '\n')
 
     // Optionally: run cursor proc to update inventory_summary if exists
     try {
@@ -475,7 +740,9 @@ app.post('/api/orders', async (req, res) => {
       try {
         const inserted = resN.rows[0]
         const payload = JSON.stringify({ id: inserted.notification_id, userId: user_id, userShortId: inserted.user_short_id || user_short_id, type: 'order', title: 'Order Placed', message: `Your order ${order.order_number} was placed.`, linkUrl: link, metadata: { orderId: order.order_id }, createdAt: { _seconds: Math.floor(new Date(inserted.created_at).getTime() / 1000) } })
-        await pool.query("NOTIFY notifications_channel, $1", [payload])
+        // NOTIFY doesn't support $1 parameters, must use string interpolation
+        const escapedPayload = payload.replace(/'/g, "''")
+        await pool.query(`NOTIFY notifications_channel, '${escapedPayload}'`)
       } catch (e) {
         console.warn('Failed to NOTIFY after order notification insert:', e.message)
       }
@@ -484,7 +751,9 @@ app.post('/api/orders', async (req, res) => {
       if (firebaseInitialized) {
         try {
           const db = admin.firestore()
+          const inserted = resN.rows[0]
           await db.collection('notifications').add({
+            notificationId: inserted.notification_id, // PostgreSQL reference
             userId: user_id,
             userShortId: user_short_id,
             type: 'order',
@@ -492,9 +761,10 @@ app.post('/api/orders', async (req, res) => {
             message: `Your order ${order.order_number} was placed.`,
             isRead: false,
             linkUrl: link,
-            metadata: { orderId: order.order_id },
+            metadata: { orderId: order.order_id, orderNumber: order.order_number },
             createdAt: admin.firestore.FieldValue.serverTimestamp()
           })
+          console.log(`🔥 Order notification synced to Firestore`)
         } catch (e) {
           console.warn('Failed to write notification to Firestore:', e.message)
         }
@@ -561,6 +831,20 @@ app.post('/api/products/stock', async (req, res) => {
 
     await client.query('COMMIT')
     const updated = await pool.query('SELECT * FROM products WHERE product_id = $1', [prod.product_id])
+    
+    // 📦 TERMINAL LOG: Stock Update
+    console.log('\n' + '='.repeat(60));
+    console.log('📦 MANUFACTURER STOCK UPDATE');
+    console.log('='.repeat(60));
+    console.log(`🏷️  Product ID:    ${prod.product_id}`);
+    console.log(`📝 Product Name:  ${updated.rows[0].name || 'N/A'}`);
+    console.log(`📊 Change:        ${quantityChange > 0 ? '+' : ''}${quantityChange} units`);
+    console.log(`📉 Previous Qty:  ${prevQty} units`);
+    console.log(`📈 New Qty:       ${newQty} units`);
+    console.log(`👤 Updated By:    ${created_by || 'Unknown'}`);
+    console.log(`⏰ Time:          ${new Date().toLocaleString()}`);
+    console.log('='.repeat(60) + '\n');
+    
     res.json({ success: true, data: updated.rows[0] })
   } catch (error) {
     await client.query('ROLLBACK')

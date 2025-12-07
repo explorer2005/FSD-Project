@@ -9,14 +9,36 @@ import Notifications from './components/Notifications'
 import Manufacturer from './components/Manufacturer'
 import OrderDetails from './components/OrderDetails'
 import NotificationSettings from './components/NotificationSettings'
+import Login from './components/Login'
+import Register from './components/Register'
 
 function App() {
+  console.log('🚀 App component loaded!')
   const [activeTab, setActiveTab] = useState('dashboard')
   const [healthStatus, setHealthStatus] = useState(null)
   const [role, setRole] = useState('customer')
   const [cart, setCart] = useState([])
   const [userShortId, setUserShortId] = useState('user1')
   const [productsRefreshSignal, setProductsRefreshSignal] = useState(0)
+  const [user, setUser] = useState(null)
+  const [authView, setAuthView] = useState('login') // 'login' or 'register'
+  const [selectedOrderId, setSelectedOrderId] = useState(null)
+
+  useEffect(() => {
+    // Check if user is already logged in
+    const storedUser = localStorage.getItem('user')
+    if (storedUser) {
+      try {
+        const userData = JSON.parse(storedUser)
+        setUser(userData)
+        setRole(userData.role)
+        setUserShortId(userData.user_id)
+      } catch (e) {
+        console.error('Error parsing stored user:', e)
+        localStorage.removeItem('user')
+      }
+    }
+  }, [])
 
   useEffect(() => {
     // Fetch health status on mount
@@ -28,6 +50,53 @@ function App() {
         setHealthStatus({ status: 'error', message: 'Backend not reachable' })
       })
   }, [])
+
+  const handleLogin = (userData) => {
+    console.log('Login successful, user data:', userData);
+    setUser(userData);
+    setRole(userData.role);
+    setUserShortId(userData.user_id);
+    setActiveTab('dashboard');
+  }
+
+  const handleRegister = (userData) => {
+    console.log('Registration successful, user data:', userData);
+    setUser(userData);
+    setRole(userData.role);
+    setUserShortId(userData.user_id);
+    setActiveTab('dashboard');
+  }
+
+  const handleLogout = () => {
+    localStorage.removeItem('user')
+    setUser(null)
+    setRole('customer')
+    setUserShortId('user1')
+    setCart([])
+    setActiveTab('dashboard')
+  }
+
+  // If not logged in, show auth screens
+  if (!user) {
+    console.log('User not logged in, showing auth view:', authView);
+    if (authView === 'login') {
+      return (
+        <Login 
+          onSuccess={handleLogin}
+          onSwitchToRegister={() => setAuthView('register')}
+        />
+      )
+    } else {
+      return (
+        <Register 
+          onSuccess={handleRegister}
+          onSwitchToLogin={() => setAuthView('login')}
+        />
+      )
+    }
+  }
+
+  console.log('User logged in, rendering main app. User:', user, 'Active tab:', activeTab);
 
   const addToCart = (product, qty = 1) => {
     setCart(prev => {
@@ -69,7 +138,6 @@ function App() {
     setProductsRefreshSignal(s => s + 1)
   }
 
-  const [selectedOrderId, setSelectedOrderId] = useState(null)
   const openOrder = (orderId) => {
     if (!orderId) return
     setSelectedOrderId(orderId)
@@ -78,7 +146,7 @@ function App() {
 
   return (
     <div className="App">
-      <Header />
+      <Header user={user} onLogout={handleLogout} />
       <div className="container">
         <nav className="tabs">
           <div className="left-tabs">
@@ -94,12 +162,14 @@ function App() {
             >
               Products
             </button>
-            <button 
-              className={activeTab === 'inventory' ? 'active' : ''}
-              onClick={() => setActiveTab('inventory')}
-            >
-              Inventory
-            </button>
+            {role === 'manufacturer' && (
+              <button 
+                className={activeTab === 'inventory' ? 'active' : ''}
+                onClick={() => setActiveTab('inventory')}
+              >
+                Inventory
+              </button>
+            )}
             <button 
               className={activeTab === 'health' ? 'active' : ''}
               onClick={() => setActiveTab('health')}
@@ -121,14 +191,12 @@ function App() {
           </div>
 
           <div className="right-tabs">
-            <select value={role} onChange={(e) => setRole(e.target.value)}>
-              <option value="customer">Customer</option>
-              <option value="manufacturer">Manufacturer</option>
-            </select>
-            <div style={{display: 'flex', alignItems: 'center', gap: '8px'}}>
-              <input style={{padding: '6px 8px', borderRadius: 6, border: '1px solid rgba(0,0,0,0.1)'}} value={userShortId} onChange={(e) => setUserShortId(e.target.value)} title="Short user id used for notifications" />
-              <button className={activeTab === 'cart' ? 'active' : ''} onClick={() => setActiveTab('cart')}>Cart ({cart.length})</button>
+            <div style={{padding: '8px 14px', background: 'rgba(255,255,255,0.2)', color: '#e6eefc', borderRadius: '10px', fontSize: '14px', fontWeight: '600'}}>
+              {role.toUpperCase()}
             </div>
+            {role === 'customer' && (
+              <button className={activeTab === 'cart' ? 'active' : ''} onClick={() => setActiveTab('cart')}>Cart ({cart.length})</button>
+            )}
           </div>
         </nav>
 

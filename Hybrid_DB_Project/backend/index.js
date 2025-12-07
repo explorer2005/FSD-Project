@@ -508,6 +508,138 @@ app.get('/api/notifications/:userId', async (req, res) => {
   }
 })
 
+// Mark single notification as read
+app.patch('/api/notifications/:notificationId/read', async (req, res) => {
+  try {
+    const { notificationId } = req.params
+    const result = await pool.query(
+      'UPDATE notifications SET is_read = true WHERE notification_id = $1 RETURNING *',
+      [notificationId]
+    )
+    
+    if (result.rows.length === 0) {
+      return res.status(404).json({ success: false, error: 'Notification not found' })
+    }
+
+    const notification = result.rows[0]
+    
+    console.log(`✅ Notification marked as read: ${notificationId}`)
+    
+    // Update in Firestore if available
+    if (firebaseInitialized) {
+      try {
+        const db = admin.firestore()
+        const snapshot = await db.collection('notifications')
+          .where('notificationId', '==', notificationId)
+          .limit(1)
+          .get()
+        
+        if (!snapshot.empty) {
+          await snapshot.docs[0].ref.update({ isRead: true })
+          console.log(`🔥 Firestore notification updated to read`)
+        }
+      } catch (e) {
+        console.warn('Failed to update Firestore notification:', e.message)
+      }
+    }
+
+    res.json({ success: true, data: notification })
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message })
+  }
+})
+
+// Mark all notifications as read for a user
+app.patch('/api/notifications/:userId/read-all', async (req, res) => {
+  try {
+    const { userId } = req.params
+    const result = await pool.query(
+      'UPDATE notifications SET is_read = true WHERE (user_id::text = $1 OR user_short_id = $1) AND is_read = false RETURNING notification_id',
+      [userId]
+    )
+
+    console.log(`✅ Marked ${result.rowCount} notifications as read for user ${userId}`)
+    
+    // Update in Firestore if available
+    if (firebaseInitialized) {
+      try {
+        const db = admin.firestore()
+        const snapshot = await db.collection('notifications')
+          .where('userId', '==', userId)
+          .where('isRead', '==', false)
+          .get()
+        
+        const batch = db.batch()
+        snapshot.docs.forEach(doc => {
+          batch.update(doc.ref, { isRead: true })
+        })
+        await batch.commit()
+        console.log(`🔥 Updated ${snapshot.size} Firestore notifications to read`)
+      } catch (e) {
+        console.warn('Failed to update Firestore notifications:', e.message)
+      }
+    }
+
+    res.json({ success: true, count: result.rowCount })
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message })
+  }
+})
+
+// Delete a notification
+app.delete('/api/notifications/:notificationId', async (req, res) => {
+  try {
+    const { notificationId } = req.params
+    const result = await pool.query(
+      'DELETE FROM notifications WHERE notification_id = $1 RETURNING *',
+      [notificationId]
+    )
+    
+    if (result.rows.length === 0) {
+      return res.status(404).json({ success: false, error: 'Notification not found' })
+    }
+
+    console.log(`🗑️  Notification deleted: ${notificationId}`)
+    
+    // Delete from Firestore if available
+    if (firebaseInitialized) {
+      try {
+        const db = admin.firestore()
+        const snapshot = await db.collection('notifications')
+          .where('notificationId', '==', notificationId)
+          .limit(1)
+          .get()
+        
+        if (!snapshot.empty) {
+          await snapshot.docs[0].ref.delete()
+          console.log(`🔥 Firestore notification deleted`)
+        }
+      } catch (e) {
+        console.warn('Failed to delete Firestore notification:', e.message)
+      }
+    }
+
+    res.json({ success: true, data: result.rows[0] })
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message })
+  }
+})
+
+// Get unread count for a user
+app.get('/api/notifications/:userId/unread-count', async (req, res) => {
+  try {
+    const { userId } = req.params
+    const result = await pool.query(
+      'SELECT COUNT(*) as unread_count FROM notifications WHERE (user_id::text = $1 OR user_short_id = $1) AND is_read = false',
+      [userId]
+    )
+    
+    res.json({ success: true, count: parseInt(result.rows[0].unread_count) })
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message })
+  }
+})
+
 // Create a notification in Postgres
 app.post('/api/notifications', async (req, res) => {
   try {

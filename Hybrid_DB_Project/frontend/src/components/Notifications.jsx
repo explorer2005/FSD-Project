@@ -6,6 +6,7 @@ function Notifications({ onOpenLink, userId: loggedInUserId, username }) {
   const [notifications, setNotifications] = useState([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
+  const [unreadCount, setUnreadCount] = useState(0)
 
   useEffect(() => {
     let es
@@ -17,6 +18,8 @@ function Notifications({ onOpenLink, userId: loggedInUserId, username }) {
           try {
             const data = JSON.parse(e.data)
             setNotifications(prev => [data, ...prev])
+            // Increment unread count for new notification
+            setUnreadCount(prev => prev + 1)
           } catch (err) {
             console.error('Failed to parse SSE data', err)
           }
@@ -67,18 +70,79 @@ function Notifications({ onOpenLink, userId: loggedInUserId, username }) {
   useEffect(() => {
     if (loggedInUserId) {
       fetchNotifications()
+      fetchUnreadCount()
     }
   }, [loggedInUserId])
+
+  const fetchUnreadCount = async () => {
+    if (!loggedInUserId) return
+    try {
+      const response = await axios.get(`http://localhost:4000/api/notifications/${encodeURIComponent(loggedInUserId)}/unread-count`)
+      setUnreadCount(response.data.count || 0)
+    } catch (err) {
+      console.error('Failed to fetch unread count:', err)
+    }
+  }
+
+  const markAsRead = async (notificationId) => {
+    console.log('Marking as read:', notificationId)
+    try {
+      const response = await axios.patch(`http://localhost:4000/api/notifications/${notificationId}/read`)
+      console.log('Mark as read response:', response.data)
+      // Update local state
+      setNotifications(prev => prev.map(n => 
+        n.id === notificationId ? { ...n, isRead: true } : n
+      ))
+      setUnreadCount(prev => Math.max(0, prev - 1))
+    } catch (err) {
+      console.error('Failed to mark as read:', err)
+      console.error('Error response:', err.response?.data)
+      alert('Failed to mark as read: ' + (err.response?.data?.error || err.message))
+    }
+  }
+
+  const markAllAsRead = async () => {
+    if (!loggedInUserId) return
+    try {
+      await axios.patch(`http://localhost:4000/api/notifications/${encodeURIComponent(loggedInUserId)}/read-all`)
+      // Update all to read
+      setNotifications(prev => prev.map(n => ({ ...n, isRead: true })))
+      setUnreadCount(0)
+    } catch (err) {
+      console.error('Failed to mark all as read:', err)
+      alert('Failed to mark all as read')
+    }
+  }
+
+  const deleteNotification = async (notificationId) => {
+    if (!confirm('Delete this notification?')) return
+    try {
+      await axios.delete(`http://localhost:4000/api/notifications/${notificationId}`)
+      // Remove from local state
+      setNotifications(prev => prev.filter(n => n.id !== notificationId))
+      // Update unread count if it was unread
+      const wasUnread = notifications.find(n => n.id === notificationId && !n.isRead)
+      if (wasUnread) {
+        setUnreadCount(prev => Math.max(0, prev - 1))
+      }
+    } catch (err) {
+      console.error('Failed to delete notification:', err)
+      alert('Failed to delete notification')
+    }
+  }
 
   return (
     <div className="notifications">
       <div className="notifications-header">
         <div>
-          <h2>My Notifications</h2>
+          <h2>My Notifications {unreadCount > 0 && <span className="unread-badge">{unreadCount}</span>}</h2>
           <p>Live notifications for {username} — real-time updates enabled</p>
         </div>
         <div className="user-input">
-          <button onClick={() => fetchNotifications()}>Refresh Notifications</button>
+          <button onClick={() => fetchNotifications()}>Refresh</button>
+          {unreadCount > 0 && (
+            <button onClick={markAllAsRead} className="mark-all-read">Mark All as Read</button>
+          )}
         </div>
       </div>
 
@@ -96,6 +160,11 @@ function Notifications({ onOpenLink, userId: loggedInUserId, username }) {
 
       <div className="notifications-grid">
         {notifications.map((item) => {
+          // Debug log
+          if (!item.id) {
+            console.warn('Notification missing id:', item)
+          }
+          
           // normalize created time: support Firestore-like {_seconds} or postgres ISO string
           let createdAtStr = ''
           if (item.createdAt && item.createdAt._seconds) {
@@ -107,28 +176,41 @@ function Notifications({ onOpenLink, userId: loggedInUserId, username }) {
           }
 
           return (
-            <div key={item.id} className={`notification-card ${item.priority || 'normal'}`}>
+            <div key={item.id} className={`notification-card ${item.priority || 'normal'} ${item.isRead ? 'read' : 'unread'}`}>
               <div className="notification-header">
                 <span className="type">{item.type || 'general'}</span>
                 <span className={`status ${item.isRead ? 'read' : 'unread'}`}>
-                  {item.isRead ? 'Read' : 'Unread'}
+                  {item.isRead ? '✓ Read' : '● Unread'}
                 </span>
               </div>
               <h3>{item.title}</h3>
               <p>{item.message}</p>
-              {item.linkUrl && (
-                <button className="view-details" onClick={() => {
-                  // prefer using onOpenLink handler from parent to navigate to order view
-                  if (onOpenLink) {
-                    // extract orderId if link is like /orders/:id
-                    const m = (item.linkUrl || '').match(/\/?orders\/?([0-9a-fA-F-]+)/)
-                    const orderId = m ? m[1] : null
-                    onOpenLink(orderId || item.linkUrl)
-                  } else {
-                    window.open(item.linkUrl, '_blank')
-                  }
-                }}>View details →</button>
-              )}
+              <div className="notification-actions">
+                {item.linkUrl && (
+                  <button className="view-details" onClick={() => {
+                    // Mark as read when clicking
+                    if (!item.isRead) {
+                      markAsRead(item.id)
+                    }
+                    // Navigate to link
+                    if (onOpenLink) {
+                      const m = (item.linkUrl || '').match(/\/?orders\/?([0-9a-fA-F-]+)/)
+                      const orderId = m ? m[1] : null
+                      onOpenLink(orderId || item.linkUrl)
+                    } else {
+                      window.open(item.linkUrl, '_blank')
+                    }
+                  }}>View Details →</button>
+                )}
+                {!item.isRead && (
+                  <button className="mark-read-btn" onClick={() => markAsRead(item.id)}>
+                    Mark as Read
+                  </button>
+                )}
+                <button className="delete-btn" onClick={() => deleteNotification(item.id)}>
+                  Delete
+                </button>
+              </div>
               <div className="meta">
                 <span>Priority: {item.priority || (item.metadata && item.metadata.priority) || 'normal'}</span>
                 {createdAtStr && <span>{createdAtStr}</span>}

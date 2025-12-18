@@ -116,18 +116,26 @@ function Notifications({ onOpenLink, userId: loggedInUserId, username }) {
 
   const deleteNotification = async (notificationId) => {
     if (!confirm('Delete this notification?')) return
+    
+    // Check if notification is unread BEFORE deleting
+    const notificationToDelete = notifications.find(n => n.id === notificationId)
+    const wasUnread = notificationToDelete && !notificationToDelete.isRead
+    
     try {
-      await axios.delete(`http://localhost:4000/api/notifications/${notificationId}`)
+      const response = await axios.delete(`http://localhost:4000/api/notifications/${notificationId}`)
+      console.log('Delete response:', response.data)
+      
       // Remove from local state
       setNotifications(prev => prev.filter(n => n.id !== notificationId))
+      
       // Update unread count if it was unread
-      const wasUnread = notifications.find(n => n.id === notificationId && !n.isRead)
       if (wasUnread) {
         setUnreadCount(prev => Math.max(0, prev - 1))
       }
     } catch (err) {
       console.error('Failed to delete notification:', err)
-      alert('Failed to delete notification')
+      console.error('Error details:', err.response?.data)
+      alert('Failed to delete notification: ' + (err.response?.data?.error || err.message))
     }
   }
 

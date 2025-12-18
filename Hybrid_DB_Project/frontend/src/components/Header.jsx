@@ -6,7 +6,7 @@ function Header({ user, onLogout }) {
       <div className="header-content">
         <div>
           <h1>🔄 Hybrid DB Project</h1>
-          <p>PostgreSQL + Firebase Integration</p>
+          <p>MongoDB + Firebase Integration</p>
         </div>
         {user && (
           <div className="user-info">

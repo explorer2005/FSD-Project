@@ -66,9 +66,9 @@ function HealthStatus({ healthStatus: initialStatus }) {
             <div className="services-grid">
               <div className="service-card">
                 <div className="service-header">
-                  <h4>PostgreSQL</h4>
+                  <h4>MongoDB</h4>
                   {(() => {
-                    const status = getServiceStatus(health.services.postgresql)
+                    const status = getServiceStatus(health.services.mongodb)
                     return (
                       <span className={`service-status ${status.class}`}>
                         {status.icon} {status.label}
@@ -131,7 +131,7 @@ function HealthStatus({ healthStatus: initialStatus }) {
             <h4>Troubleshooting Steps:</h4>
             <ol>
               <li>Make sure the backend server is running on port 4000</li>
-              <li>Check if PostgreSQL service is running</li>
+              <li>Check if MongoDB Atlas connection is active</li>
               <li>Verify the backend is accessible at http://localhost:4000</li>
               <li>Check browser console for CORS or network errors</li>
             </ol>

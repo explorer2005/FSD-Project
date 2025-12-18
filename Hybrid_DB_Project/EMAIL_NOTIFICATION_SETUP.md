@@ -197,7 +197,7 @@ Your system now has:
 - ✅ Beautiful HTML email templates
 - ✅ Hybrid database sync
 
-Perfect for your DBMS demo! 🚀
+Perfect for your FSD demo! 🚀
 
 ---
 

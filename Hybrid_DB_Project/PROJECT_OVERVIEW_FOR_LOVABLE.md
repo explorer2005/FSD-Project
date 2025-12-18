@@ -725,7 +725,7 @@ This project demonstrates:
 This is a **production-ready architecture** for a hybrid database e-commerce system. It showcases advanced PostgreSQL features (cursor procedures, LISTEN/NOTIFY), Firebase integration, real-time communication, and a clean React frontend. The codebase is well-structured, documented, and follows best practices for security and performance.
 
 Perfect for:
-- Database management system (DBMS) course projects
+- Database management system (FSD) course projects
 - Learning hybrid database patterns
 - Building e-commerce applications
 - Understanding real-time notification systems
